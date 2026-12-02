@@ -2124,6 +2124,7 @@ public:
         {"rand", IntrinsicSignature({"flag"}, 0, 1)},
         {"this_image", IntrinsicSignature({}, 0, 0)},
         {"num_images", IntrinsicSignature({}, 0, 0)},
+        {"get_team", IntrinsicSignature({"level"}, 0, 1)},
         {"ishftc", IntrinsicSignature({"i", "shift", "size"}, 2, 3)},
         {"ichar", IntrinsicSignature({"C", "kind"}, 1, 2)},
         {"char", IntrinsicSignature({"I", "kind"}, 1, 2)},
@@ -24186,6 +24187,53 @@ public:
         }
     }
 
+    // get_team() returns iso_fortran_env's team_type; create_GetTeam() has no
+    // scope to find it, so the placeholder type is replaced here.
+    void set_get_team_return_type(ASR::asr_t *tmp, const Location &loc) {
+        SymbolTable *tu_scope = ASRUtils::get_tu_symtab(current_scope);
+        ASR::symbol_t *team_sym = nullptr;
+        for (const char *name : {"iso_fortran_env", "lfortran_intrinsic_iso_fortran_env"}) {
+            ASR::symbol_t *mod = tu_scope->resolve_symbol(name);
+            if (mod && ASR::is_a<ASR::Module_t>(*mod)) {
+                team_sym = ASR::down_cast<ASR::Module_t>(mod)->m_symtab->resolve_symbol("team_type");
+                if (team_sym) break;
+            }
+        }
+        if (team_sym == nullptr) {
+            diag.add(diag::Diagnostic(
+                "get_team() requires the iso_fortran_env module to be used",
+                diag::Level::Error, diag::Stage::Semantic, {diag::Label("", {loc})}));
+            throw SemanticAbort();
+        }
+        // A declared `type(team_type)` refers to the ExternalSymbol created by
+        // the `use` statement, so refer to the same one (possibly renamed).
+        ASR::symbol_t *decl_sym = team_sym;
+        ASR::symbol_t *team_struct = ASRUtils::symbol_get_past_external(team_sym);
+        for (SymbolTable *sc = current_scope; sc != nullptr; sc = sc->parent) {
+            for (auto &item : sc->get_scope()) {
+                if (ASR::is_a<ASR::ExternalSymbol_t>(*item.second) &&
+                        ASRUtils::symbol_get_past_external(item.second) == team_struct) {
+                    decl_sym = item.second;
+                    break;
+                }
+            }
+            if (decl_sym != team_sym) break;
+        }
+        ASR::IntrinsicElementalFunction_t *f =
+            ASR::down_cast<ASR::IntrinsicElementalFunction_t>(ASRUtils::EXPR(tmp));
+        f->m_type = ASRUtils::make_StructType_t_util(al, loc, decl_sym, true);
+        // The type does not carry its declaring symbol, so keep it as a hidden
+        // first argument (see get_struct_sym_from_struct_expr).
+        Vec<ASR::expr_t*> new_args; new_args.reserve(al, f->n_args + 1);
+        new_args.push_back(al, ASRUtils::EXPR(ASR::make_Var_t(al, loc, decl_sym)));
+        for (size_t i = 0; i < f->n_args; i++) {
+            // an absent optional `level` may arrive as nullptr; never keep it
+            if (f->m_args[i] != nullptr) new_args.push_back(al, f->m_args[i]);
+        }
+        f->m_args = new_args.p;
+        f->n_args = new_args.n;
+    }
+
     void is_coarray_or_atomic(std::string intrinsic_name, const Location& loc){
         std::vector<std::string> coarray_intrinsics, atomic_intrinsics;
         coarray_intrinsics = {"co_reduce", "lcobound", "ucobound", "failed_images",
@@ -24492,6 +24540,9 @@ public:
                         tmp = create_func(al, x.base.base.loc, args, diag);
                     }
                     
+                    if (tmp != nullptr && var_name == "get_team") {
+                        set_get_team_return_type(tmp, x.base.base.loc);
+                    }
                     if (tmp != nullptr && is_specific_type_intrinsic) {
                         if (specific_var_name == "min1" || specific_var_name == "max1") {
                             ASR::expr_t* result_expr = ASRUtils::EXPR(tmp);

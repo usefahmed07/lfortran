@@ -1252,6 +1252,60 @@ class PRIFInterface {
                 al, loc, sub, nullptr, call_args.p, call_args.n, nullptr, false));
         }
 
+        ASR::symbol_t* get_or_create_prif_get_team_sub(const Location &loc) {
+            SymbolTable *global_scope = unit.m_symtab;
+            std::string sym_name = get_mangled_name("prif", "prif_get_team");
+            if (ASR::symbol_t *existing = global_scope->get_symbol(sym_name)) {
+                return existing;
+            }
+            SymbolTable *fn_symtab = al.make_new<SymbolTable>(global_scope);
+            ASR::ttype_t *int32_type = int32;
+
+            ASR::symbol_t *team_type_sym = get_or_create_prif_team_type_struct(loc);
+            ASR::ttype_t *team_type = ASRUtils::make_StructType_t_util(al, loc, team_type_sym, true);
+
+            ASR::symbol_t *level_sym = declare_variable(
+                fn_symtab, loc, "level", int32_type, ASR::intentType::In, nullptr,
+                ASR::abiType::Source, ASR::accessType::Public,
+                ASR::presenceType::Optional, false);
+            ASR::expr_t *level = ASRUtils::EXPR(ASR::make_Var_t(al, loc, level_sym));
+
+            ASR::symbol_t *team_sym = declare_variable(
+                fn_symtab, loc, "team", team_type, ASR::intentType::Out, team_type_sym,
+                ASR::abiType::Source, ASR::accessType::Public,
+                ASR::presenceType::Required, false);
+            ASR::expr_t *team = ASRUtils::EXPR(ASR::make_Var_t(al, loc, team_sym));
+
+            Vec<ASR::expr_t*> args; args.reserve(al, 2);
+            args.push_back(al, level);
+            args.push_back(al, team);
+
+            ASR::asr_t *fn = ASRUtils::make_Function_t_util(
+                al, loc, fn_symtab, s2c(al, sym_name), nullptr, 0,
+                args.p, args.n, nullptr, 0, nullptr,
+                ASR::abiType::Source, ASR::accessType::Public,
+                ASR::deftypeType::Interface,
+                s2c(al, sym_name),
+                false, false, false, false, false, nullptr, 0,
+                false, false, false, nullptr);
+            global_scope->add_symbol(sym_name, ASR::down_cast<ASR::symbol_t>(fn));
+            return ASR::down_cast<ASR::symbol_t>(fn);
+        }
+
+        ASR::stmt_t* make_prif_get_team_call(const Location &loc,
+                                             ASR::expr_t *level,
+                                             ASR::expr_t *team) {
+            ASR::symbol_t *sub = get_or_create_prif_get_team_sub(loc);
+            convert_team_type(loc, team);
+            Vec<ASR::call_arg_t> call_args; call_args.reserve(al, 2);
+            ASR::call_arg_t arg1; arg1.loc = loc; arg1.m_value = level;
+            ASR::call_arg_t arg2; arg2.loc = loc; arg2.m_value = team;
+            call_args.push_back(al, arg1);
+            call_args.push_back(al, arg2);
+            return ASRUtils::STMT(ASRUtils::make_SubroutineCall_t_util(
+                al, loc, sub, sub, call_args.p, call_args.n, nullptr, nullptr, false));
+        }
+
         ASR::symbol_t* get_or_create_prif_form_team_sub(const Location &loc) {
             SymbolTable *global_scope = unit.m_symtab;
             std::string sym_name = get_mangled_name("prif", "prif_form_team");
@@ -3266,6 +3320,19 @@ class CoarrayPrifVisitor : public ASR::CallReplacerOnExpressionsVisitor<CoarrayP
                     }
                     body.push_back(replacer.al, replacer.prif.make_prif_end_team_call(
                         x->base.base.loc, x->m_end_stat, x->m_end_errmsg));
+                } else if (m_body[i]->type == ASR::stmtType::Assignment
+                        && ASR::is_a<ASR::IntrinsicElementalFunction_t>(
+                            *ASR::down_cast<ASR::Assignment_t>(m_body[i])->m_value)
+                        && ASR::down_cast<ASR::IntrinsicElementalFunction_t>(
+                            ASR::down_cast<ASR::Assignment_t>(m_body[i])->m_value)->m_intrinsic_id
+                            == static_cast<int64_t>(ASRUtils::IntrinsicElementalFunctions::GetTeam)) {
+                    ASR::Assignment_t *x = ASR::down_cast<ASR::Assignment_t>(m_body[i]);
+                    ASR::IntrinsicElementalFunction_t *f =
+                        ASR::down_cast<ASR::IntrinsicElementalFunction_t>(x->m_value);
+                    // f->m_args[0] is the hidden team_type; [1] is the optional level
+                    ASR::expr_t *level = f->n_args >= 2 ? f->m_args[1] : nullptr;
+                    body.push_back(replacer.al, replacer.prif.make_prif_get_team_call(
+                        x->base.base.loc, level, x->m_target));
                 } else if (m_body[i]->type == ASR::stmtType::FormTeam) {
                     ASR::FormTeam_t *x = ASR::down_cast<ASR::FormTeam_t>(m_body[i]);
                     body.push_back(replacer.al, replacer.prif.make_prif_form_team_call(
