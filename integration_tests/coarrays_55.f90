@@ -7,5 +7,6 @@ program coarrays_55
     sync team (w)
     c = get_team(current_team)
     sync team (c)
+    sync team (get_team())
     print *, "ok"
 end program

@@ -24190,34 +24190,46 @@ public:
     // get_team() returns iso_fortran_env's team_type; create_GetTeam() has no
     // scope to find it, so the placeholder type is replaced here.
     void set_get_team_return_type(ASR::asr_t *tmp, const Location &loc) {
+        // get_team() is valid without a `use` statement, so load the module
+        // on demand (this is a no-op when it is already loaded).
         SymbolTable *tu_scope = ASRUtils::get_tu_symtab(current_scope);
-        ASR::symbol_t *team_sym = nullptr;
-        for (const char *name : {"iso_fortran_env", "lfortran_intrinsic_iso_fortran_env"}) {
-            ASR::symbol_t *mod = tu_scope->resolve_symbol(name);
-            if (mod && ASR::is_a<ASR::Module_t>(*mod)) {
-                team_sym = ASR::down_cast<ASR::Module_t>(mod)->m_symtab->resolve_symbol("team_type");
-                if (team_sym) break;
-            }
-        }
-        if (team_sym == nullptr) {
-            diag.add(diag::Diagnostic(
-                "get_team() requires the iso_fortran_env module to be used",
-                diag::Level::Error, diag::Stage::Semantic, {diag::Label("", {loc})}));
-            throw SemanticAbort();
-        }
-        // A declared `type(team_type)` refers to the ExternalSymbol created by
-        // the `use` statement, so refer to the same one (possibly renamed).
-        ASR::symbol_t *decl_sym = team_sym;
+        std::set<std::string> empty_set;
+        ASR::Module_t *m = ASRUtils::load_module(al, tu_scope,
+                "lfortran_intrinsic_iso_fortran_env", loc, true, empty_set,
+                compiler_options.po, !diag.has_error(),
+                [&](const std::string &msg, const Location &l) {
+                    diag.add(diag::Diagnostic(msg, diag::Level::Error,
+                        diag::Stage::Semantic, {diag::Label("", {l})}));
+                    throw SemanticAbort();
+                }, lm, compiler_options.separate_compilation);
+        ASR::symbol_t *team_sym = m->m_symtab->resolve_symbol("team_type");
+        LCOMPILERS_ASSERT(team_sym != nullptr);
         ASR::symbol_t *team_struct = ASRUtils::symbol_get_past_external(team_sym);
-        for (SymbolTable *sc = current_scope; sc != nullptr; sc = sc->parent) {
+        // Reuse the ExternalSymbol made by a `use` statement (possibly renamed),
+        // so that the type matches that of a declared `type(team_type)`.
+        ASR::symbol_t *decl_sym = nullptr;
+        for (SymbolTable *sc = current_scope; sc != nullptr && decl_sym == nullptr; sc = sc->parent) {
             for (auto &item : sc->get_scope()) {
-                if (ASR::is_a<ASR::ExternalSymbol_t>(*item.second) &&
-                        ASRUtils::symbol_get_past_external(item.second) == team_struct) {
-                    decl_sym = item.second;
-                    break;
+                if (ASR::is_a<ASR::ExternalSymbol_t>(*item.second)) {
+                    ASR::ExternalSymbol_t *es = ASR::down_cast<ASR::ExternalSymbol_t>(item.second);
+                    bool same = ASRUtils::symbol_get_past_external(item.second) == team_struct
+                        || (std::string(es->m_original_name) == "team_type"
+                            && std::string(es->m_module_name) == std::string(m->m_name));
+                    if (same) {
+                        decl_sym = item.second;
+                        break;
+                    }
                 }
             }
-            if (decl_sym != team_sym) break;
+        }
+        if (decl_sym == nullptr) {
+            // team_type is not imported here: import it under an internal name
+            append_module_dependency(m->m_name);
+            ASR::asr_t *ext = ASR::make_ExternalSymbol_t(al, loc, current_scope,
+                s2c(al, "_lfortran_team_type"), team_struct, m->m_name,
+                nullptr, 0, s2c(al, "team_type"), ASR::accessType::Private);
+            decl_sym = ASR::down_cast<ASR::symbol_t>(ext);
+            current_scope->add_or_overwrite_symbol("_lfortran_team_type", decl_sym);
         }
         ASR::IntrinsicElementalFunction_t *f =
             ASR::down_cast<ASR::IntrinsicElementalFunction_t>(ASRUtils::EXPR(tmp));
