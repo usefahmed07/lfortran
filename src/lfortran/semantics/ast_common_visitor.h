@@ -9914,25 +9914,20 @@ public:
     }
 
     bool check_is_explicit_intrinsic(std::string sym, SymbolTable* scope=nullptr) {
-        if (scope && scope->asr_owner) {
-            explicit_intrinsic_procedures = explicit_intrinsic_procedures_mapping[get_hash(scope->asr_owner)];
-        } else if (current_scope && current_scope->asr_owner) {
-            explicit_intrinsic_procedures = explicit_intrinsic_procedures_mapping[get_hash(current_scope->asr_owner)];
-        }
-        if (std::find(explicit_intrinsic_procedures.begin(), explicit_intrinsic_procedures.end(), sym) != explicit_intrinsic_procedures.end()) {
+        if (scope == nullptr &&
+            std::find(explicit_intrinsic_procedures.begin(),
+                explicit_intrinsic_procedures.end(), sym) != explicit_intrinsic_procedures.end()) {
             return true;
         }
-        SymbolTable* s = (scope ? scope : current_scope);
-        s = s->parent;
-        while (s && s->asr_owner) {
+        for (SymbolTable *s = (scope ? scope : current_scope); s; s = s->parent) {
+            if (!s->asr_owner) continue;
             auto it = explicit_intrinsic_procedures_mapping.find(get_hash(s->asr_owner));
             if (it != explicit_intrinsic_procedures_mapping.end()) {
-                const std::vector<std::string>& parent_procs = it->second;
-                if (std::find(parent_procs.begin(), parent_procs.end(), sym) != parent_procs.end()) {
+                const std::vector<std::string>& procs = it->second;
+                if (std::find(procs.begin(), procs.end(), sym) != procs.end()) {
                     return true;
                 }
             }
-            s = s->parent;
         }
         return false;
     }
@@ -17517,20 +17512,13 @@ public:
                 // A module procedure or an internal procedure may be defined
                 // after it is used as an interface. Then the name is not the
                 // specific intrinsic function, unless it has the INTRINSIC
-                // attribute. The INTRINSIC statements of a module seen so far
-                // are in `explicit_intrinsic_procedures`;
-                // check_is_explicit_intrinsic would replace that list with
-                // the module's entry of
-                // `explicit_intrinsic_procedures_mapping`, which is empty.
+                // attribute.
                 ProcedureDeclaredLater declared_later = ProcedureDeclaredLater::No;
                 bool is_explicit_intrinsic = false;
                 if (!v) {
                     declared_later = static_cast<Derived&>(*this)
                         .procedure_declared_later(func_name);
-                    is_explicit_intrinsic = std::find(
-                        explicit_intrinsic_procedures.begin(),
-                        explicit_intrinsic_procedures.end(), func_name)
-                        != explicit_intrinsic_procedures.end();
+                    is_explicit_intrinsic = check_is_explicit_intrinsic(func_name);
                 }
                 if (declared_later == ProcedureDeclaredLater::InHost
                         && !is_explicit_intrinsic

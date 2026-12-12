@@ -487,6 +487,15 @@ public:
         // ends, otherwise an `external` declared here stays visible to every
         // program unit processed afterwards.
         std::vector<std::string> saved_external_procedures = external_procedures;
+        struct ExplicitIntrinsicScope {
+            std::vector<std::string> &target;
+            std::vector<std::string> saved;
+            explicit ExplicitIntrinsicScope(std::vector<std::string> &procs)
+                : target{procs}, saved{procs} {}
+            ~ExplicitIntrinsicScope() { target = std::move(saved); }
+            ExplicitIntrinsicScope(const ExplicitIntrinsicScope &) = delete;
+            ExplicitIntrinsicScope &operator=(const ExplicitIntrinsicScope &) = delete;
+        } explicit_intrinsic_scope(explicit_intrinsic_procedures);
         PendingAttributeScope pending_attribute_scope(*this, x.m_items, x.n_items);
         SymbolTable *parent_scope = current_scope;
         current_scope = al.make_new<SymbolTable>(parent_scope);
