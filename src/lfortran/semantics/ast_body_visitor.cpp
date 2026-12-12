@@ -342,8 +342,11 @@ public:
         PureChecks::check_assignment_target(
             extract_assignment_base_symbol(target), current_scope,
             assignment_loc, diag, compiler_options);
-        check_assignment_to_constant_variable(
+        bool reported_const = check_assignment_to_constant_variable(
             extract_assignment_base_symbol(target), assignment_loc);
+        if (!reported_const) {
+            check_association_definable(target);
+        }
         // A complex part (`z%re = y`) is assigned through its complex base.
         ASR::expr_t *lhs = target;
         if (ASR::is_a<ASR::Cast_t>(*lhs) && ASR::down_cast<ASR::Cast_t>(lhs)->m_kind
@@ -487,6 +490,15 @@ public:
         // ends, otherwise an `external` declared here stays visible to every
         // program unit processed afterwards.
         std::vector<std::string> saved_external_procedures = external_procedures;
+        struct ExplicitIntrinsicScope {
+            std::vector<std::string> &target;
+            std::vector<std::string> saved;
+            explicit ExplicitIntrinsicScope(std::vector<std::string> &procs)
+                : target{procs}, saved{procs} {}
+            ~ExplicitIntrinsicScope() { target = std::move(saved); }
+            ExplicitIntrinsicScope(const ExplicitIntrinsicScope &) = delete;
+            ExplicitIntrinsicScope &operator=(const ExplicitIntrinsicScope &) = delete;
+        } explicit_intrinsic_scope(explicit_intrinsic_procedures);
         PendingAttributeScope pending_attribute_scope(*this, x.m_items, x.n_items);
         SymbolTable *parent_scope = current_scope;
         current_scope = al.make_new<SymbolTable>(parent_scope);
@@ -670,6 +682,7 @@ public:
             bool is_omp_pragma = m_body[i]->type == AST::decl_stmtType::Pragma &&
                 AST::down_cast<AST::Pragma_t>(m_body[i])->m_type == AST::OMPPragma;
             int open_omp_regions = pragma_nesting_level_2;
+            size_t body_size_before = body.size();
             // If there is a label, create a GoToTarget node first
             int64_t label = stmt_label(m_body[i]);
             if (label != 0) {
@@ -690,6 +703,21 @@ public:
                 }
             }
             if (in_current_omp_region() && !omp_region_body.empty() && !is_omp_pragma) {
+                // Statements emitted directly into `current_body` while
+                // visiting this statement (e.g., ALLOCATE with SOURCE=/MOLD=,
+                // temporary setup statements, or GoToTarget labels) belong
+                // inside the enclosing OpenMP region, not hoisted before it.
+                // Loop-associated constructs (Do, ParallelDo, Simd, Distribute,
+                // Taskloop) expect their associated DO loop to be m_body[0], so
+                // keep any label or pre-loop setup before the loop construct.
+                bool is_loop_construct = omp_region_without_end != nullptr &&
+                    omp_region_without_end->m_region != ASR::omp_region_typeType::Atomic;
+                if (!is_loop_construct && body.size() > body_size_before) {
+                    for (size_t j = body_size_before; j < body.size(); j++) {
+                        omp_region_body.push_back(body[j]);
+                    }
+                    body.n = body_size_before;
+                }
                 if (tmp && ASR::is_a<ASR::stmt_t>(*tmp)) {
                     ASR::stmt_t* tmp_stmt = ASRUtils::STMT(tmp);
                     omp_region_body.push_back(tmp_stmt);
@@ -1617,6 +1645,7 @@ public:
                 }
 
                 if ( m_arg_str == std::string("newunit") ) {
+                    check_association_definable(a_newunit);
                     tmp_vec.push_back(make_newunit_call(a_newunit, x.base.base.loc));
                 }
             } else if( m_arg_str == std::string("file") ) {
@@ -1749,6 +1778,7 @@ public:
                 }
                 this->visit_expr(*kwarg.m_value);
                 a_iostat = ASRUtils::EXPR(tmp);
+                check_association_definable(a_iostat);
                 ASR::ttype_t* a_iostat_type = ASRUtils::expr_type(a_iostat);
                 if (!ASRUtils::is_variable(a_iostat)) {
                     diag.add(Diagnostic(
@@ -1777,6 +1807,7 @@ public:
                 }
                 this->visit_expr(*kwarg.m_value);
                 a_iomsg = ASRUtils::EXPR(tmp);
+                check_association_definable(a_iomsg);
                 ASR::ttype_t* a_iomsg_type = ASRUtils::expr_type(a_iomsg);
                 if (!ASRUtils::is_variable(a_iomsg)) {
                     diag.add(Diagnostic(
@@ -2313,6 +2344,7 @@ public:
                 }
                 this->visit_expr(*kwarg.m_value);
                 a_iostat = ASRUtils::EXPR(tmp);
+                check_association_definable(a_iostat);
                 ASR::ttype_t* a_iostat_type = ASRUtils::expr_type(a_iostat);
                 if( !ASRUtils::is_variable(a_iostat) ||
                     !ASR::is_a<ASR::Integer_t>(*ASRUtils::type_get_past_pointer(a_iostat_type)) ) {
@@ -2334,6 +2366,7 @@ public:
                 }
                 this->visit_expr(*kwarg.m_value);
                 a_iomsg = ASRUtils::EXPR(tmp);
+                check_association_definable(a_iomsg);
                 ASR::ttype_t* a_iomsg_type = ASRUtils::expr_type(a_iomsg);
                 if( !ASRUtils::is_variable(a_iomsg) ||
                     (!ASRUtils::is_character(*a_iomsg_type)) ) {
@@ -2463,6 +2496,7 @@ public:
                 }
                 this->visit_expr(*kwarg.m_value);
                 a_iostat = ASRUtils::EXPR(tmp);
+                check_association_definable(a_iostat);
                 ASR::ttype_t* a_iostat_type = ASRUtils::expr_type(a_iostat);
                 if( !ASRUtils::is_variable(a_iostat) ||
                     (!ASR::is_a<ASR::Integer_t>(*ASRUtils::type_get_past_pointer(a_iostat_type))) ) {
@@ -2485,6 +2519,7 @@ public:
                 }
                 this->visit_expr(*kwarg.m_value);
                 a_iomsg = ASRUtils::EXPR(tmp);
+                check_association_definable(a_iomsg);
                 ASR::ttype_t *a_iomsg_type = ASRUtils::expr_type(a_iomsg);
                 if (!ASRUtils::is_variable(a_iomsg) ||
                     !ASRUtils::is_character(*ASRUtils::type_get_past_pointer(a_iomsg_type))) {
@@ -3662,6 +3697,7 @@ public:
                 iostat_explicit = true;
                 this->visit_expr(*kwarg.m_value);
                 a_iostat = ASRUtils::EXPR(tmp);
+                check_association_definable(a_iostat);
                 ASR::ttype_t* a_iostat_type = ASRUtils::expr_type(a_iostat);
                 if (!ASRUtils::is_variable(a_iostat)) {
                     diag.add(Diagnostic(
@@ -3699,6 +3735,7 @@ public:
                 iomsg_explicit = true;
                 this->visit_expr(*kwarg.m_value);
                 a_iomsg = ASRUtils::EXPR(tmp);
+                check_association_definable(a_iomsg);
                 ASR::ttype_t* a_iomsg_type = ASRUtils::expr_type(a_iomsg);
                 if (!ASRUtils::is_variable(a_iomsg)) {
                     diag.add(Diagnostic(
@@ -3757,6 +3794,7 @@ public:
                 }
                 this->visit_expr(*kwarg.m_value);
                 a_id = ASRUtils::EXPR(tmp);
+                check_association_definable(a_id);
                 ASR::ttype_t* a_id_type = ASRUtils::expr_type(a_id);
                 if (!ASR::is_a<ASR::Integer_t>(*ASRUtils::type_get_past_pointer(a_id_type))) {
                         diag.add(Diagnostic(
@@ -4162,6 +4200,7 @@ public:
             check_io_item_not_function(expr);
             check_io_item_not_named_constant(expr,
                 _type == AST::decl_stmtType::Read);
+            check_io_item_definable(expr, _type == AST::decl_stmtType::Read);
             if (_type == AST::decl_stmtType::Write) {
                 expr = cast_assumed_rank_io_item(expr, loc, "write");
             } else if (_type == AST::decl_stmtType::Read) {
@@ -4180,6 +4219,16 @@ public:
                 }
             }
             expand_implied_do_loops_for_read(a_values_vec, post_stmts, a_fmt != nullptr);
+            if (a_nml) {
+                auto *group = ASR::down_cast<ASR::Namelist_t>(
+                    ASRUtils::symbol_get_past_external(a_nml));
+                for (size_t i = 0; i < group->n_var_list; i++) {
+                    check_association_definable(ASRUtils::EXPR(ASR::make_Var_t(
+                        al, loc, group->m_var_list[i])));
+                }
+            }
+        } else if (a_unit && ASRUtils::is_character(*ASRUtils::expr_type(a_unit))) {
+            check_association_definable(a_unit);
         }
 
         // A editing of integer items is a legacy Fortran 66 feature (deleted
@@ -4225,6 +4274,8 @@ public:
             build_dtio_write_bindings(a_values_vec, dtio_bindings, loc);
         }
         std::string tmp_iostat_name;
+        ASR::expr_t* dtio_tmp_iostat = nullptr;
+        bool dtio_iostat_copyback = false;
         std::string tmp_iomsg_name;
         std::string dtio_internal_unit_name;
         ASR::expr_t* dtio_internal_unit = nullptr;
@@ -4324,10 +4375,15 @@ public:
                 overload_args.push_back(al, ASRUtils::EXPR(ASRUtils::make_ArrayConstructor_t_util(
                     al, loc, arr_args.p, arr_args.n, arr_type, ASR::arraystorageType::ColMajor)));
             }
+            int default_int_kind = compiler_options.po.default_integer_kind;
             ASR::expr_t *a_tmp_iostat = a_iostat;
-            if (a_tmp_iostat == nullptr) {
+            if (a_tmp_iostat == nullptr ||
+                    ASRUtils::extract_kind_from_ttype_t(
+                        ASRUtils::type_get_past_pointer(
+                            ASRUtils::expr_type(a_tmp_iostat))) != default_int_kind) {
+                dtio_iostat_copyback = (a_iostat != nullptr);
                 ASR::ttype_t* int_type =
-                    ASRUtils::TYPE(ASR::make_Integer_t(al, loc, 4));
+                    ASRUtils::TYPE(ASR::make_Integer_t(al, loc, default_int_kind));
 
                 tmp_iostat_name =
                     current_scope->get_unique_name("lfortran_tmp_iostat");
@@ -4341,6 +4397,7 @@ public:
                 a_tmp_iostat =
                     ASRUtils::EXPR(ASR::make_Var_t(al, loc, iostat_sym));
             }
+            dtio_tmp_iostat = a_tmp_iostat;
             overload_args.push_back(al, a_tmp_iostat);
             ASR::expr_t *a_tmp_iomsg = a_iomsg;
             if (a_tmp_iomsg == nullptr) {
@@ -4561,6 +4618,8 @@ public:
                 if (!tmp_iostat_name.empty()) {
                     current_scope->erase_symbol(tmp_iostat_name);
                 }
+                dtio_tmp_iostat = nullptr;
+                dtio_iostat_copyback = false;
                 if (!tmp_iomsg_name.empty()) {
                     current_scope->erase_symbol(tmp_iomsg_name);
                 }
@@ -4623,6 +4682,35 @@ public:
                 loc, iostat_name, ASRUtils::intent_local, int_type);
             a_iostat = ASRUtils::EXPR(ASR::make_Var_t(al, loc, iostat_sym));
             inserted_iostat = true;
+        }
+
+        // Runtime write functions take an int32 iostat pointer; convert any
+        // non-int32 user iostat variable through a temporary.
+        if (_type == AST::decl_stmtType::Write && overloaded_stmt == nullptr &&
+                a_iostat != nullptr) {
+            ASR::ttype_t* orig_iostat_type = ASRUtils::type_get_past_pointer(
+                ASRUtils::expr_type(a_iostat));
+            if (ASRUtils::extract_kind_from_ttype_t(orig_iostat_type) != 4) {
+                ASR::ttype_t* i32_type = ASRUtils::TYPE(ASR::make_Integer_t(al, loc, 4));
+                std::string write_iostat_name =
+                    current_scope->get_unique_name("__lfortran_write_iostat");
+                ASR::symbol_t* write_iostat_sym = declare_implicit_variable2(
+                    loc, write_iostat_name, ASRUtils::intent_local, i32_type);
+                ASR::expr_t* orig_iostat = a_iostat;
+                tmp_vec.push_back(ASR::make_Assignment_t(
+                    al, loc,
+                    ASRUtils::EXPR(ASR::make_Var_t(al, loc, write_iostat_sym)),
+                    ASRUtils::EXPR(ASR::make_IntegerConstant_t(al, loc, 0, i32_type)),
+                    nullptr, false, false, false, false));
+                a_iostat = ASRUtils::EXPR(ASR::make_Var_t(al, loc, write_iostat_sym));
+                ASR::expr_t* cast_rhs = ASRUtils::EXPR(ASR::make_Cast_t(
+                    al, loc,
+                    ASRUtils::EXPR(ASR::make_Var_t(al, loc, write_iostat_sym)),
+                    ASR::cast_kindType::IntegerToInteger, orig_iostat_type,
+                    nullptr, nullptr));
+                post_stmts.push_back(ASRUtils::STMT(ASR::make_Assignment_t(
+                    al, loc, orig_iostat, cast_rhs, nullptr, false, false, false, false)));
+            }
         }
 
         if (a_fmt && ASR::is_a<ASR::IntegerConstant_t>(*a_fmt)) {
@@ -4747,6 +4835,19 @@ public:
                     : "dtio_internal_read_begin_scalar",
                 dtio_internal_unit, a_unit, loc));
         }
+        auto make_dtio_iostat_copyback = [&]() -> ASR::stmt_t* {
+            ASRUtils::ExprStmtDuplicator dup(al);
+            ASR::expr_t* lhs = dup.duplicate_expr(a_iostat);
+            ASR::expr_t* rhs = ASRUtils::EXPR(ASR::make_Var_t(
+                al, loc, ASR::down_cast<ASR::Var_t>(dtio_tmp_iostat)->m_v));
+            ASR::ttype_t* iostat_type = ASRUtils::type_get_past_pointer(
+                ASRUtils::expr_type(a_iostat));
+            rhs = ASRUtils::EXPR(ASR::make_Cast_t(
+                al, loc, rhs, ASR::cast_kindType::IntegerToInteger,
+                iostat_type, nullptr, nullptr));
+            return ASRUtils::STMT(ASR::make_Assignment_t(
+                al, loc, lhs, rhs, nullptr, false, false, false, false));
+        };
         bool is_list_directed_dtio_read = _type == AST::decl_stmtType::Read
             && overloaded_stmt != nullptr && formatted
             && a_fmt == nullptr && a_nml == nullptr;
@@ -4795,12 +4896,17 @@ public:
             ASR::expr_t* ok_test = ASRUtils::EXPR(ASR::make_IntegerCompare_t(
                 al, loc, skip_iostat, ASR::cmpopType::Eq, zero, cmp_type, nullptr));
             Vec<ASR::stmt_t*> then_body;
-            then_body.reserve(al, 1);
+            then_body.reserve(al, dtio_iostat_copyback ? 2 : 1);
             then_body.push_back(al, ASRUtils::STMT(tmp));
+            if (dtio_iostat_copyback) {
+                then_body.push_back(al, make_dtio_iostat_copyback());
+            }
             Vec<ASR::stmt_t*> else_body;
             else_body.reserve(al, 1);
             if (report_flags != 0 && a_iostat != nullptr) {
-                ASR::expr_t* rhs = skip_iostat;
+                ASRUtils::ExprStmtDuplicator dup(al);
+                ASR::expr_t* lhs = dup.duplicate_expr(a_iostat);
+                ASR::expr_t* rhs = ASRUtils::EXPR(ASR::make_Var_t(al, loc, skip_iostat_sym));
                 ASR::ttype_t* iostat_type = ASRUtils::type_get_past_pointer(
                     ASRUtils::expr_type(a_iostat));
                 if (ASRUtils::extract_kind_from_ttype_t(iostat_type) != 4) {
@@ -4808,13 +4914,16 @@ public:
                         al, loc, rhs, ASR::cast_kindType::IntegerToInteger, iostat_type, nullptr, nullptr));
                 }
                 else_body.push_back(al, ASRUtils::STMT(ASR::make_Assignment_t(
-                    al, loc, a_iostat, rhs, nullptr, false, false, false, false)));
+                    al, loc, lhs, rhs, nullptr, false, false, false, false)));
             }
             tmp_vec.push_back(ASR::make_If_t(al, loc, nullptr, ok_test,
                 then_body.p, then_body.size(),
                 else_body.size() > 0 ? else_body.p : nullptr, else_body.size()));
         } else {
             tmp_vec.push_back(tmp);
+            if (dtio_iostat_copyback) {
+                tmp_vec.push_back((ASR::asr_t*)make_dtio_iostat_copyback());
+            }
         }
         if (dtio_internal_unit != nullptr) {
             tmp_vec.push_back(make_dtio_internal_read_call("dtio_internal_read_end",
@@ -5027,53 +5136,6 @@ public:
         ASR::expr_t *iolength = args[32], *sign=args[33], *encoding=args[34];
         ASR::expr_t *stream = args[35], *iomsg = args[36], *round = args[37];
         ASR::expr_t *pending = args[38], *asynchronous = args[39];
-        // Whether an argument designates a definable variable. Walks array
-        // items, components and sections without assuming a Var base.
-        auto is_definable = [&](auto &&self, ASR::expr_t *expr) -> bool {
-            switch (expr->type) {
-                case ASR::exprType::Var: {
-                    ASR::symbol_t *sym = ASR::down_cast<ASR::Var_t>(expr)->m_v;
-                    ASR::symbol_t *resolved = ASRUtils::symbol_get_past_external(sym);
-                    if (!ASR::is_a<ASR::Variable_t>(*resolved)) return false;
-                    ASR::Variable_t *v = ASR::down_cast<ASR::Variable_t>(resolved);
-                    // Outside its module and that module's descendants, a
-                    // nonpointer PROTECTED variable is not definable (F2018
-                    // 8.5.15); a submodule is a descendant.
-                    ASR::Module_t *owner = ASRUtils::get_sym_module0(resolved);
-                    bool protected_here = sym != resolved && v->m_is_protected
-                        && !ASRUtils::is_pointer(v->m_type)
-                        && !(owner != nullptr
-                            && is_scope_in_module(current_scope, owner->m_name));
-                    return v->m_storage != ASR::storage_typeType::Parameter
-                        && !selector_has_constant_or_non_definable_base(expr)
-                        && (v->m_intent != ASR::intentType::In
-                            || ASRUtils::is_pointer(v->m_type))
-                        && !protected_here;
-                }
-                case ASR::exprType::StringItem:
-                    return self(self, ASR::down_cast<ASR::StringItem_t>(expr)->m_arg);
-                case ASR::exprType::StringSection:
-                    return self(self, ASR::down_cast<ASR::StringSection_t>(expr)->m_arg);
-                case ASR::exprType::ArrayItem:
-                    return self(self, ASR::down_cast<ASR::ArrayItem_t>(expr)->m_v);
-                case ASR::exprType::ArraySection:
-                    return self(self, ASR::down_cast<ASR::ArraySection_t>(expr)->m_v);
-                case ASR::exprType::ArrayPhysicalCast:
-                    return self(self, ASR::down_cast<ASR::ArrayPhysicalCast_t>(expr)->m_arg);
-                case ASR::exprType::StructInstanceMember: {
-                    auto *member = ASR::down_cast<ASR::StructInstanceMember_t>(expr);
-                    // Defining a pointer's target does not define its containing object.
-                    return ASRUtils::is_pointer(member->m_type)
-                        || self(self, member->m_v);
-                }
-                case ASR::exprType::CoarrayRef:
-                    return self(self, ASR::down_cast<ASR::CoarrayRef_t>(expr)->m_var);
-                case ASR::exprType::FunctionCall:
-                    return ASRUtils::is_pointer(ASRUtils::expr_type(expr));
-                default:
-                    return false;
-            }
-        };
         if (delim) {
             ASR::ttype_t *type = ASRUtils::expr_type(delim);
             if (!ASRUtils::is_character(*type) || ASRUtils::is_array(type)
@@ -5085,7 +5147,7 @@ public:
                     }));
                 throw SemanticAbort();
             }
-            if (!is_definable(is_definable, delim)) {
+            if (!is_expr_definable(delim)) {
                 diag.add(Diagnostic("delim in inquire must be a definable variable",
                     Level::Error, Stage::Semantic, {
                         Label("", {delim->base.loc})
@@ -5103,7 +5165,7 @@ public:
                 continue;
             }
             ASR::expr_t *arg = args[argname2idx[spec]];
-            if (arg && !is_definable(is_definable, arg)) {
+            if (arg && !is_expr_definable(arg)) {
                 diag.add(Diagnostic(spec + " in inquire must be a definable variable",
                     Level::Error, Stage::Semantic, {
                         Label("", {arg->base.loc})
@@ -5136,6 +5198,7 @@ public:
             for (size_t i = 0; i < x.n_values; i++) {
                 this->visit_expr(*x.m_values[i]);
                 ASR::expr_t* expr = ASRUtils::EXPR(tmp);
+                check_io_item_definable(expr, false);
                 iolength_args.push_back(al, expr);
             }
         }
@@ -5147,7 +5210,7 @@ public:
             }
             ASR::ttype_t *type = ASRUtils::expr_type(arg);
             if (!ASRUtils::is_integer(*type) || ASRUtils::is_array(type)
-                    || !is_definable(is_definable, arg)) {
+                    || !is_expr_definable(arg)) {
                 diag.add(Diagnostic(
                     std::string(name) + " in inquire must be a scalar integer variable",
                     Level::Error, Stage::Semantic, {
@@ -6018,13 +6081,21 @@ public:
             // An associate name for a simply contiguous array is a pointer
             // that is associated with all of it, so it is contiguous too
             // (F2018 9.5.4).
+            bool selector_is_definable = !selector_is_parenthesized &&
+                (create_associate_stmt || copy_back) &&
+                !selector_is_function_result &&
+                is_expr_definable(tmp_expr);
+            bool selector_has_target = !selector_is_parenthesized &&
+                (create_associate_stmt || copy_back) &&
+                !selector_is_function_result &&
+                ASRUtils::is_valid_pointer_assignment_target(tmp_expr);
             bool contiguous = create_associate_stmt && ASRUtils::is_array(tmp_type) &&
                 ASRUtils::is_simply_contiguous(tmp_expr);
             ASR::asr_t *v = ASRUtils::make_Variable_t_util(al, x.base.base.loc, new_scope,
                                                  name_c, variable_dependencies_vec.p, variable_dependencies_vec.size(),
                                                  ASR::intentType::Local, nullptr, nullptr, tmp_storage, tmp_type, struct_sym,
                                                  ASR::abiType::Source, ASR::accessType::Private, ASR::presenceType::Required,
-                                                 false, false, contiguous);
+                                                 false, selector_has_target, contiguous);
             new_scope->add_symbol(name, ASR::down_cast<ASR::symbol_t>(v));
             ASR::symbol_t* associate_sym = ASR::down_cast<ASR::symbol_t>(v);
             if (selector_is_constant) {
@@ -6043,6 +6114,8 @@ public:
                      selector_is_function_result ||
                      base_is_expr_associate)) {
                 expression_associate_variables.insert(associate_sym);
+            } else if (!selector_is_constant && !selector_is_definable) {
+                readonly_associate_variables.insert(associate_sym);
             }
             ASR::expr_t* target_var = ASRUtils::EXPR(ASR::make_Var_t(al, v->loc, ASR::down_cast<ASR::symbol_t>(v)));
             if( create_associate_stmt ) {
@@ -6108,6 +6181,7 @@ public:
         for( auto &item: new_scope->get_scope() ) {
             non_definable_associate_variables.erase(item.second);
             expression_associate_variables.erase(item.second);
+            readonly_associate_variables.erase(item.second);
         }
         ASR::AssociateBlock_t* associate_block_t = ASR::down_cast<ASR::AssociateBlock_t>(
             ASR::down_cast<ASR::symbol_t>(associate_block));
@@ -12661,7 +12735,11 @@ public:
     // each must be a variable.
     void check_io_specifier_is_variable(ASR::expr_t *expr,
             const std::string &name) {
-        if (expr == nullptr || ASRUtils::is_variable(expr)) {
+        if (expr == nullptr) {
+            return;
+        }
+        check_association_definable(expr);
+        if (ASRUtils::is_variable(expr)) {
             return;
         }
         diag.add(Diagnostic("non-variable expression for `" + name + "`",
@@ -12669,6 +12747,18 @@ public:
             Label("", {expr->base.loc})
         }));
         throw SemanticAbort();
+    }
+
+    void check_io_item_definable(ASR::expr_t *item, bool input) {
+        if (ASR::is_a<ASR::ImpliedDoLoop_t>(*item)) {
+            auto *loop = ASR::down_cast<ASR::ImpliedDoLoop_t>(item);
+            check_association_definable(loop->m_var);
+            for (size_t i = 0; i < loop->n_values; i++) {
+                check_io_item_definable(loop->m_values[i], input);
+            }
+        } else if (input) {
+            check_association_definable(item);
+        }
     }
 
     void check_io_item_not_named_constant(ASR::expr_t *expr, bool is_input) {
@@ -12782,6 +12872,7 @@ public:
             ASR::expr_t *expr = ASRUtils::EXPR(tmp);
             check_io_item_not_function(expr);
             check_io_item_not_named_constant(expr, false);
+            check_io_item_definable(expr, false);
             expr = cast_assumed_rank_io_item(expr, x.base.base.loc, "print");
             check_mixed_derived_type_output_implied_do(expr, false);
             body.push_back(al, expr);
