@@ -2651,9 +2651,10 @@ public:
     // above and applied to the entity when it is declared. A DIMENSION or COMMON
     // statement that gives such an entity its bounds records it in
     // `symbols_having_only_attributes_without_type`. Such a statement applies
-    // only to the scoping unit or BLOCK construct in which it appears (8.6),
-    // so this guard gives the unit empty records and restores the host's when
-    // it ends, also when a diagnostic aborts the visit. Otherwise
+    // only to the scoping unit or BLOCK construct in which it appears (8.6)
+    // and never to components of a derived-type or union definition, so this
+    // guard gives each unit or type definition empty records and restores the
+    // enclosing unit's when it ends, also when a diagnostic aborts the visit. Otherwise
     // `parameter (m = 10)` in one subroutine would make a later `integer m` in
     // another one a constant, and `dimension x(1)` would give a later
     // `real x(2)` in another one the entity and bounds of the first.
@@ -15230,6 +15231,7 @@ public:
         // of the enclosing module does not apply to components. The module
         // default is restored on every exit.
         DefaultAccessScope component_dflt_access(dflt_access);
+        PendingAttributeScope pending_attribute_scope(*this);
         ASR::symbol_t* parent_sym = nullptr;
         if( attr_extend != nullptr ) {
             std::string parent_sym_name = to_lower(attr_extend->m_name);
