@@ -186,6 +186,7 @@ opencoarrays_unsupported+=" coarrays_62"  # like coarrays_34, needs CHANGE TEAM 
 opencoarrays_unsupported+=" coarrays_64"  # like coarrays_34, needs CHANGE TEAM support (gfortran 16.1), here with a coarray association list
 opencoarrays_unsupported+=" coarrays_65" # Invalid implementation of FORM TEAM(NEW_INDEX=)
 opencoarrays_unsupported+=" coarrays_93" # OpenCoarrays does not implement most atomic operations with MPI < 3
+opencoarrays_unsupported+=" coarrays_96" # same
 
 gasnet_libs=(-lgasnet-smp-seq)
 if [[ $(uname -s) == Linux ]] ; then

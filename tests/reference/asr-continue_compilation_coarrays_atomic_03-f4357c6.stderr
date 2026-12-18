@@ -1,0 +1,11 @@
+semantic error: `atom` argument of `atomic_define` must be a coarray or have a coindex, such as `a[1]`; an atom that is not a coarray is not supported yet
+ --> tests/errors/continue_compilation_coarrays_atomic_03.f90:7:24
+  |
+7 |     call atomic_define(x, 1)
+  |                        ^ 
+
+semantic error: `atom` argument of `atomic_add` must be a scalar coarray; array elements and components are not supported yet
+ --> tests/errors/continue_compilation_coarrays_atomic_03.f90:9:21
+  |
+9 |     call atomic_add(arr(1), 1)
+  |                     ^^^^^^ 

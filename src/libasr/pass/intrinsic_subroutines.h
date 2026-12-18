@@ -2533,14 +2533,26 @@ namespace AtomicAccess {
             return report("`atom` argument of `" + name
                 + "` must be a scalar of type `integer(atomic_int_kind)`", atom->base.loc);
         }
-        if (!ASR::is_a<ASR::CoarrayRef_t>(*atom)) {
-            return report("`atom` argument of `" + name + "` must have a coindex, such as `a[1]`;"
-                " an atom without a coindex is not supported yet", atom->base.loc);
-        }
-        ASR::CoarrayRef_t *cref = ASR::down_cast<ASR::CoarrayRef_t>(atom);
-        if (!ASR::is_a<ASR::Var_t>(*cref->m_var)) {
-            return report("`atom` argument of `" + name + "` must be a scalar coarray;"
-                " array elements and components are not supported yet", atom->base.loc);
+        if (ASR::is_a<ASR::CoarrayRef_t>(*atom)) {
+            ASR::CoarrayRef_t *cref = ASR::down_cast<ASR::CoarrayRef_t>(atom);
+            if (!ASR::is_a<ASR::Var_t>(*cref->m_var)) {
+                return report("`atom` argument of `" + name + "` must be a scalar coarray;"
+                    " array elements and components are not supported yet", atom->base.loc);
+            }
+        } else {
+            // No coindex: the atom is the coarray itself, on this image.
+            ASR::symbol_t *atom_sym = ASR::is_a<ASR::Var_t>(*atom)
+                ? ASRUtils::symbol_get_past_external(ASR::down_cast<ASR::Var_t>(atom)->m_v)
+                : nullptr;
+            if (atom_sym == nullptr || !ASR::is_a<ASR::Variable_t>(*atom_sym)) {
+                return report("`atom` argument of `" + name + "` must be a scalar coarray;"
+                    " array elements and components are not supported yet", atom->base.loc);
+            }
+            if (ASR::down_cast<ASR::Variable_t>(atom_sym)->n_codims == 0) {
+                return report("`atom` argument of `" + name + "` must be a coarray or have a coindex,"
+                    " such as `a[1]`; an atom that is not a coarray is not supported yet",
+                    atom->base.loc);
+            }
         }
         ASR::ttype_t *value_type = ASRUtils::expr_type(value);
         if (!ASRUtils::is_integer(*value_type) || ASRUtils::is_array(value_type)) {

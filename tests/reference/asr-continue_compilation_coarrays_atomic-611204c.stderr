@@ -4,12 +4,6 @@ semantic error: `atom` argument of `atomic_define` must be a scalar of type `int
 10 |     call atomic_define(b[1], 1)
    |                        ^^^^ 
 
-semantic error: `atom` argument of `atomic_define` must have a coindex, such as `a[1]`; an atom without a coindex is not supported yet
-  --> tests/errors/continue_compilation_coarrays_atomic.f90:12:24
-   |
-12 |     call atomic_define(a, 1_atomic_int_kind)
-   |                        ^ 
-
 semantic error: `atom` argument of `atomic_define` must be a scalar coarray; array elements and components are not supported yet
   --> tests/errors/continue_compilation_coarrays_atomic.f90:14:24
    |

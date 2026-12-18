@@ -1,9 +1,3 @@
-semantic error: `atom` argument of `atomic_add` must have a coindex, such as `a[1]`; an atom without a coindex is not supported yet
- --> tests/errors/continue_compilation_coarrays_atomic_02.f90:8:21
-  |
-8 |     call atomic_add(a, 1)
-  |                     ^ 
-
 semantic error: `old` argument of `atomic_fetch_add` must be a scalar of type `integer(atomic_int_kind)`
   --> tests/errors/continue_compilation_coarrays_atomic_02.f90:10:36
    |

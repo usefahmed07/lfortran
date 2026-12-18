@@ -3400,29 +3400,49 @@ class PRIFInterface {
         // with atom = a[...] a scalar coarray of type integer(atomic_int_kind).
         // value_out is true for atomic_ref (value is intent(out)); old is only for fetch.
         ASR::stmt_t* make_prif_atomic_access_call(const Location &loc,
-                const std::string &prif_name, bool value_out, ASR::CoarrayRef_t *atom,
+                const std::string &prif_name, bool value_out, ASR::expr_t *atom_expr,
                 ASR::expr_t *value, ASR::expr_t *old, ASR::expr_t *stat) {
             ASRUtils::ASRBuilder b(al, loc);
             ASR::ttype_t *int64_type = ASRUtils::TYPE(ASR::make_Integer_t(al, loc, 8));
             ASR::ttype_t *atomic_int_type = ASRUtils::TYPE(ASR::make_Integer_t(al, loc, ASRUtils::prif_atomic_int_kind));
 
-            std::vector<ASR::expr_t*> sub_vec;
-            for (size_t i = 0; i < atom->n_coindices; i++) {
-                LCOMPILERS_ASSERT(atom->m_coindices[i].m_index != nullptr);
-                sub_vec.push_back(b.i2i_t(atom->m_coindices[i].m_index, int64_type));
+            ASR::expr_t *sub = nullptr;
+            ASR::expr_t *atom_var = nullptr;
+            if (ASR::is_a<ASR::CoarrayRef_t>(*atom_expr)) {
+                ASR::CoarrayRef_t *atom = ASR::down_cast<ASR::CoarrayRef_t>(atom_expr);
+                atom_var = atom->m_var;
+                std::vector<ASR::expr_t*> sub_vec;
+                for (size_t i = 0; i < atom->n_coindices; i++) {
+                    LCOMPILERS_ASSERT(atom->m_coindices[i].m_index != nullptr);
+                    sub_vec.push_back(b.i2i_t(atom->m_coindices[i].m_index, int64_type));
+                }
+                Vec<ASR::dimension_t> arr_d; arr_d.reserve(al, 1);
+                ASR::dimension_t ad; ad.loc = loc;
+                ad.m_start = b.i32(1);
+                ad.m_length = b.i32(static_cast<int64_t>(sub_vec.size()));
+                arr_d.push_back(al, ad);
+                ASR::ttype_t *sub_arr_t = ASRUtils::make_Array_t_util(al, loc, int64_type, arr_d.p, arr_d.n);
+                sub = b.ArrayConstant(sub_vec, int64_type, false, sub_arr_t);
+            } else {
+                // No coindex: the atom is on this image, whose cosubscripts
+                // are the result of this_image(coarray).
+                atom_var = atom_expr;
+                ASR::symbol_t *atom_sym = ASRUtils::symbol_get_past_external(
+                    ASR::down_cast<ASR::Var_t>(atom_expr)->m_v);
+                int corank = static_cast<int>(ASR::down_cast<ASR::Variable_t>(atom_sym)->n_codims);
+                Vec<ASR::dimension_t> arr_d; arr_d.reserve(al, 1);
+                ASR::dimension_t ad; ad.loc = loc;
+                ad.m_start = b.i32(1);
+                ad.m_length = b.i32(corank);
+                arr_d.push_back(al, ad);
+                ASR::ttype_t *sub_arr_t = ASRUtils::make_Array_t_util(al, loc, int64_type, arr_d.p, arr_d.n);
+                sub = make_prif_this_image_coarray_call(loc, sub_arr_t, corank, atom_expr);
             }
-            Vec<ASR::dimension_t> arr_d; arr_d.reserve(al, 1);
-            ASR::dimension_t ad; ad.loc = loc;
-            ad.m_start = b.i32(1);
-            ad.m_length = b.i32(static_cast<int64_t>(sub_vec.size()));
-            arr_d.push_back(al, ad);
-            ASR::ttype_t *sub_arr_t = ASRUtils::make_Array_t_util(al, loc, int64_type, arr_d.p, arr_d.n);
-            ASR::expr_t *sub = b.ArrayConstant(sub_vec, int64_type, false, sub_arr_t);
 
-            ASR::expr_t *handle_base = get_handle_base_expr(atom->m_var);
+            ASR::expr_t *handle_base = get_handle_base_expr(atom_var);
             ASR::expr_t *coarray_handle = make_prif_handle_expr(loc, handle_base);
             ASR::expr_t *size_in_bytes = get_size_in_bytes_expr(loc, atomic_int_type);
-            ASR::expr_t *offset = compute_offset_bytes(loc, atom->m_var, size_in_bytes);
+            ASR::expr_t *offset = compute_offset_bytes(loc, atom_var, size_in_bytes);
 
             if (!value_out && ASRUtils::extract_kind_from_ttype_t(ASRUtils::expr_type(value))
                     != ASRUtils::prif_atomic_int_kind) {
@@ -4835,10 +4855,9 @@ class CoarrayPrifVisitor : public ASR::CallReplacerOnExpressionsVisitor<CoarrayP
                         ASR::expr_t *value = x->m_args[is_ref ? 0 : 1];
                         ASR::expr_t *old = has_old ? x->m_args[2] : nullptr;
                         ASR::expr_t *stat = x->n_args > n_req ? x->m_args[n_req] : nullptr;
-                        LCOMPILERS_ASSERT(ASR::is_a<ASR::CoarrayRef_t>(*atom));
                         body.push_back(replacer.al, replacer.prif.make_prif_atomic_access_call(
                             x->base.base.loc, atomic_it->second, is_ref,
-                            ASR::down_cast<ASR::CoarrayRef_t>(atom), value, old, stat));
+                            atom, value, old, stat));
                     } else if (intrinsic_name == "CoSum") {
                         ASR::expr_t *a = nullptr;
                         ASR::expr_t *result_image = nullptr;

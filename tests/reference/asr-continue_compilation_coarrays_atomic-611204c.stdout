@@ -242,7 +242,12 @@
                         })
                     continue_compilation_coarrays_atomic
                     [iso_fortran_env]
-                    []
+                    [(IntrinsicImpureSubroutine
+                        AtomicDefine
+                        [(Var 2 a)
+                        (IntegerConstant 1 (Integer 8) Decimal)]
+                        0
+                    )]
                     ()
                 ),
             iso_fortran_env:
