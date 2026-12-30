@@ -3748,10 +3748,14 @@ class PRIFInterface {
         //     coarray_handle, offset, remote_stride, current_image_buffer,
         //     current_image_stride, element_size, extent, stat, errmsg,
         //     errmsg_alloc)
-        ASR::symbol_t* get_or_create_prif_strided_sub(const Location &loc, bool is_put) {
+        ASR::symbol_t* get_or_create_prif_strided_sub(const Location &loc,
+                bool is_put, bool has_notify) {
+            // NOTIFY= is only for puts.
+            LCOMPILERS_ASSERT(!(has_notify && !is_put));
             SymbolTable *global_scope = unit.m_symtab;
             std::string sym_name = get_mangled_name("prif",
-                is_put ? "prif_put_strided" : "prif_get_strided");
+                std::string(is_put ? "prif_put_strided" : "prif_get_strided")
+                + (has_notify ? "_with_notify" : ""));
             if (ASR::symbol_t *existing = global_scope->get_symbol(sym_name)) {
                 return existing;
             }
@@ -3775,6 +3779,12 @@ class PRIFInterface {
                 ASR::intentType::In, nullptr, ASR::abiType::Source, false));
             args.push_back(al, b.Variable(fn_symtab, "extent", i64_array_type(loc),
                 ASR::intentType::In, nullptr, ASR::abiType::Source, false));
+            if (has_notify) {
+                args.push_back(al, make_struct_var(fn_symtab, loc, "notify_coarray_handle",
+                    handle_struct, ASR::intentType::In, ASR::presenceType::Required, false));
+                args.push_back(al, b.Variable(fn_symtab, "notify_offset", int64,
+                    ASR::intentType::In, nullptr, ASR::abiType::Source, false));
+            }
             declare_prif_status_args(fn_symtab, loc, args);
             ASR::asr_t *fn = ASRUtils::make_Function_t_util(
                 al, loc, fn_symtab, s2c(al, sym_name), nullptr, 0,
@@ -4095,8 +4105,6 @@ class PRIFInterface {
                 return ASRUtils::STMT(ASR::make_SubroutineCall_t(al, loc, sub, nullptr,
                     args.p, args.n, nullptr, false));
             }
-            // prif_put_strided_with_notify is not used yet.
-            LCOMPILERS_ASSERT(!r.notify_handle);
             std::vector<ASR::expr_t*> local_strides;
             ASR::expr_t *ls = r.elem_size;
             for (size_t i = 0; i < r.extents.size(); i++) {
@@ -4111,9 +4119,13 @@ class PRIFInterface {
             a.m_value = i64_array_arg(loc, local_strides); args.push_back(al, a);
             a.m_value = r.elem_size; args.push_back(al, a);
             a.m_value = i64_array_arg(loc, r.extents); args.push_back(al, a);
+            if (r.notify_handle) {
+                a.m_value = r.notify_handle; args.push_back(al, a);
+                a.m_value = r.notify_offset; args.push_back(al, a);
+            }
             for (int k = 0; k < 3; k++) { a.m_value = nullptr; args.push_back(al, a); }
             ASR::stmt_t *call = ASRUtils::STMT(ASR::make_SubroutineCall_t(al, loc,
-                get_or_create_prif_strided_sub(loc, is_put), nullptr,
+                get_or_create_prif_strided_sub(loc, is_put, r.notify_handle != nullptr), nullptr,
                 args.p, args.n, nullptr, false));
             // Nothing is transferred for an empty section, and the address
             // of its first element may not even be one of the array's.

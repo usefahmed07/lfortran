@@ -12319,13 +12319,6 @@ public:
         this->visit_expr(*x.m_target);
         assignment_target = nullptr;
         ASR::expr_t *target = ASRUtils::EXPR(tmp);
-        if (assignment_notify && ASR::is_a<ASR::CoarrayRef_t>(*target) &&
-                ASRUtils::is_array(ASRUtils::expr_type(target))) {
-            diag.add(Diagnostic(
-                "NOTIFY= with an array as the variable is not supported yet",
-                Level::Error, Stage::Semantic, {Label("", {x.m_target->base.loc})}));
-            throw SemanticAbort();
-        }
         assignment_notify = nullptr;
         // A `where` assigns only the elements its mask selects, which the
         // lowering of a coindexed target cannot do yet.
